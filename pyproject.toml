@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cryptomod"
+version = "0.0.1"
+description = "Find quantum-vulnerable crypto (RSA/ECC/DH) and emit a CycloneDX CBOM; rewrite tiers toward hybrid ML-KEM."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "devve" }]
+keywords = ["post-quantum", "pqc", "ml-kem", "crypto-agility", "cbom", "cyclonedx", "codemod"]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+cryptomod = "cryptomod.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["cryptomod"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
