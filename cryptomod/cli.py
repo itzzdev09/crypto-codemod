@@ -3,6 +3,7 @@
     cryptomod scan src/                  # list quantum-vulnerable crypto usage
     cryptomod cbom src/ -o cbom.json     # emit a CycloneDX CBOM
     cryptomod summary src/               # counts by algorithm and migration tier
+    cryptomod score src/ --min 50        # agility score; exit 1 below the floor
     cryptomod fix src/                   # tiered rewrite as a unified diff
     cryptomod fix src/ --apply --pr-body pr.md
 """
@@ -15,6 +16,7 @@ import sys
 from . import cbom as cbom_mod
 from . import rewrite as rewrite_mod
 from . import scan as scan_mod
+from . import score as score_mod
 from .pr import build_pr_body
 
 
@@ -93,6 +95,15 @@ def _cmd_fix(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_score(args: argparse.Namespace) -> int:
+    s = score_mod.score(_collect(args.paths))
+    print(json.dumps(s.as_dict(), indent=2))
+    if args.min is not None and s.score < args.min:
+        print(f"score {s.score} is below --min {args.min}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _cmd_summary(args: argparse.Namespace) -> int:
     print(json.dumps(cbom_mod.summary(_collect(args.paths)), indent=2))
     return 0
@@ -124,6 +135,11 @@ def main(argv: list[str] | None = None) -> int:
                    help="write the patch to PATH (diff mode) instead of stdout")
     x.add_argument("--pr-body", metavar="PATH", help="write a PR description to PATH")
     x.set_defaults(fn=_cmd_fix)
+
+    sc = sub.add_parser("score", help="crypto-agility score (0-100) and grade")
+    sc.add_argument("paths", nargs="+")
+    sc.add_argument("--min", type=int, help="exit 1 if the score is below this")
+    sc.set_defaults(fn=_cmd_score)
 
     g = sub.add_parser("summary", help="counts by algorithm and migration tier")
     g.add_argument("paths", nargs="+")
