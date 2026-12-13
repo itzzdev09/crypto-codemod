@@ -1,0 +1,74 @@
+name: "cryptomod"
+description: "Inventory quantum-vulnerable crypto (RSA/ECC/DH, legacy TLS), emit a CycloneDX CBOM and gate CI."
+branding:
+  icon: "key"
+  color: "blue"
+
+inputs:
+  paths:
+    description: "Space-separated paths to scan."
+    required: false
+    default: "."
+  cbom:
+    description: "Where to write the CycloneDX CBOM."
+    required: false
+    default: "cryptomod.cbom.json"
+  fail-on-vulnerable:
+    description: "Fail when any quantum-vulnerable usage is found."
+    required: false
+    default: "false"
+  min-score:
+    description: "Fail when the agility score is below this (empty = no floor)."
+    required: false
+    default: ""
+  python-version:
+    required: false
+    default: "3.12"
+
+outputs:
+  cbom:
+    description: "Path to the CBOM."
+    value: ${{ inputs.cbom }}
+
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install cryptomod
+      shell: bash
+      run: pip install "${{ github.action_path }}"
+
+    - name: Emit CBOM
+      shell: bash
+      run: python -m cryptomod cbom ${{ inputs.paths }} -o "${{ inputs.cbom }}"
+
+    - name: Job summary
+      shell: bash
+      run: |
+        {
+          echo "## cryptomod"
+          echo '```json'
+          python -m cryptomod score ${{ inputs.paths }}
+          echo '```'
+          echo "<details><summary>Findings</summary>"
+          echo
+          echo '```'
+          python -m cryptomod scan ${{ inputs.paths }} || true
+          echo '```'
+          echo "</details>"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Gate
+      shell: bash
+      run: |
+        status=0
+        if [ -n "${{ inputs.min-score }}" ]; then
+          python -m cryptomod score ${{ inputs.paths }} --min "${{ inputs.min-score }}" > /dev/null || status=1
+        fi
+        if [ "${{ inputs.fail-on-vulnerable }}" = "true" ]; then
+          python -m cryptomod scan ${{ inputs.paths }} > /dev/null || status=1
+        fi
+        exit $status
