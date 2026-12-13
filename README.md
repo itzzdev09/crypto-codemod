@@ -38,10 +38,8 @@ cryptomod/
   cbom.py       # [built] CycloneDX 1.6 CBOM emit + summary for PR bodies
   rewrite.py    # [built] three-tier engine: auto rewrites, agility/guided annotations, git-applyable diff
   pr.py         # [built] PR body: applied vs needs-review, CBOM summary, test gate
-  cli.py        # [built] cryptomod scan | cbom | summary | fix
-  ast/          # [planned] language-native refactors for the agility tier
-                #   go/analysis (Go) · OpenRewrite (Java) · libcst (Python)
-  score.py      # [planned] crypto-agility score per repo
+  score.py      # [built] crypto-agility score (0-100) and grade
+  cli.py        # [built] cryptomod scan | cbom | summary | score | fix
 ```
 
 ## Usage (find tier)
@@ -53,7 +51,13 @@ cryptomod scan src/              # list usage; exit 1 if quantum-vulnerable (CI 
 cryptomod scan src/ --tier auto  # only the safe-to-automate hits
 cryptomod cbom src/ -o cbom.json # CycloneDX CBOM
 cryptomod summary src/           # counts by algorithm and tier
+cryptomod score src/ --min 50    # agility score; exit 1 below the floor
 ```
+
+The score weights each finding by the effort its tier implies (guided 3,
+agility 2, auto 1) and computes `round(100 / (1 + weighted / 10))`: a clean
+repo scores 100 and ten weighted points halve it. Grades: A ≥ 90, B ≥ 75,
+C ≥ 50, D ≥ 25, else F.
 
 Each hit is classified by algorithm, use (key-exchange / signature /
 encryption / transport), PQC target (**ML-KEM** for key establishment,
@@ -81,24 +85,33 @@ The engine never swaps an RSA/ECC/DH call automatically. Annotations are
 ASCII-only and idempotent (re-running adds nothing), file line endings are
 preserved, and the patch output applies cleanly with `git apply`.
 
-## Language order
+## GitHub Action
 
-1. **Go** — `crypto/mlkem` is in the standard library already.
-2. **Java** — JDK 24+ ML-KEM APIs.
-3. **Python** — once a stable ML-KEM binding is the norm.
+[`action.yml`](action.yml) emits the CBOM, writes the score and findings to
+the job summary, and gates on `fail-on-vulnerable` and/or `min-score`:
 
-## Enhancements
+```yaml
+- uses: itzzdev09/crypto-codemod@main
+  with:
+    paths: "src"
+    min-score: "50"
+- uses: actions/upload-artifact@v4
+  with: { name: cbom, path: cryptomod.cbom.json }
+```
 
-- Show the **CBOM delta** in every PR (what algorithms changed, where).
-- A **crypto-agility score** per repo, to rank migration effort.
-- Let an LLM draft tier-3 patches, with the project's test suite as the gate.
+Sample: [`.github/workflows/cryptomod.yml`](.github/workflows/cryptomod.yml).
+The test suite runs on Python 3.11–3.13 via [`tests.yml`](.github/workflows/tests.yml).
 
-## Status
+## Limits
 
-Find and fix tiers built and tested across Go/Java/Python (22 tests): scan,
-CBOM, tiered rewrite engine, PR body, CLI. Next: language-native AST refactors
-so the agility tier can move algorithm choice behind config itself instead of
-only annotating, and a GitHub Action that opens the PR.
+- Detection is line/regex based: calls split across lines, aliased imports and
+  algorithm names held in variables are missed. Comments are stripped, strings
+  are not parsed.
+- Go, Java/Kotlin and Python only.
+- The agility tier annotates; it does not refactor. Moving algorithm choice
+  behind config automatically needs language-native tooling (go/analysis,
+  OpenRewrite, libcst) and is out of scope for this stdlib-only tool.
+- No algorithm call is ever swapped for ML-KEM / ML-DSA automatically — by design.
 
 ## License
 
