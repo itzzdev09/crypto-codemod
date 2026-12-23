@@ -1,0 +1,21 @@
+# Copy to .github/workflows/ in your own repo: run it by hand to get a pull
+# request with the safe TLS rewrites applied and TODO(pqc) notes on the rest.
+name: pqc migration
+on: workflow_dispatch
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install git+https://github.com/itzzdev09/crypto-codemod@v0.1.0
+      - run: cryptomod fix src/ --apply --pr-body "$RUNNER_TEMP/body.md"
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          title: "Post-quantum crypto migration"
+          branch: cryptomod/fix
+          body-path: ${{ runner.temp }}/body.md

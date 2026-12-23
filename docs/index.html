@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cryptomod: find and patch quantum-vulnerable crypto</title>
+<meta name="description" content="Paste code to find RSA, elliptic-curve and Diffie-Hellman use, and get a patch for what is safe to fix. Runs in your browser.">
+<meta property="og:title" content="cryptomod">
+<meta property="og:description" content="Find the crypto a quantum computer will break, and patch what is safe to fix.">
+<meta property="og:image" content="https://itzzdev09.github.io/crypto-codemod/preview.png">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b6b4b'/><path d='M21 12a6 6 0 1 0 0 8' fill='none' stroke='white' stroke-width='4' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="font.css">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="wrap top">
+  <a class="name" href="./">cryptomod</a>
+  <nav aria-label="Main"><a href="#install">Install</a><a href="https://github.com/itzzdev09/crypto-codemod">GitHub</a></nav>
+</header>
+<main>
+  <div class="wrap intro">
+    <h1>Find the crypto a quantum computer will break</h1>
+    <p>Paste code to see its RSA, elliptic-curve and Diffie-Hellman use, with a patch for the parts that are safe to fix. It runs in this page and your code is not uploaded.</p>
+  </div>
+
+  <div class="wrap">
+    <div class="bench">
+      <div class="bar">
+        <div class="seg" role="group" aria-label="Example code">
+          <button type="button" data-sample="go">Go</button>
+          <button type="button" data-sample="python">Python</button>
+          <button type="button" data-sample="js">TypeScript</button>
+          <button type="button" data-sample="java">Java</button>
+        </div>
+        <label class="push">Read as
+          <select id="lang" class="btn">
+            <option value="go">Go</option><option value="python">Python</option>
+            <option value="js">JavaScript / TypeScript</option><option value="java">Java / Kotlin</option>
+            <option value="c">C / C++</option><option value="csharp">C#</option><option value="rust">Rust</option>
+          </select>
+        </label>
+        <button type="button" class="btn main" id="run">Check code</button>
+      </div>
+      <div class="panes">
+        <div class="editor">
+          <div class="nums" aria-hidden="true"></div>
+          <div class="text">
+            <pre class="paint" aria-hidden="true"></pre>
+            <textarea aria-label="Code to check" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+          </div>
+        </div>
+        <div>
+          <div class="bar">
+            <div class="seg" role="tablist" aria-label="Results">
+              <button type="button" role="tab" id="t1" aria-controls="findings" aria-selected="true">Findings <span id="count"></span></button>
+              <button type="button" role="tab" id="t2" aria-controls="patch" aria-selected="false" tabindex="-1">Patch</button>
+              <button type="button" role="tab" id="t3" aria-controls="cbom" aria-selected="false" tabindex="-1">CBOM</button>
+            </div>
+            <span class="score push" id="score"></span>
+          </div>
+          <div class="out result" id="findings" role="tabpanel" aria-labelledby="t1"><ul class="found" id="found"></ul></div>
+          <div class="out result" id="patch" role="tabpanel" aria-labelledby="t2" tabindex="0" hidden><pre class="diff"></pre></div>
+          <div class="out result" id="cbom" role="tabpanel" aria-labelledby="t3" tabindex="0" hidden><pre></pre></div>
+        </div>
+      </div>
+      <div class="bar foot"><span class="status" id="status" role="status">Loading the example</span></div>
+    </div>
+  </div>
+
+  <section class="wrap more">
+    <h2>What it edits, and what it leaves to you</h2>
+    <p>Swapping RSA for a post-quantum algorithm changes key sizes, stored data and the other end of the connection. cryptomod never does that on its own.</p>
+    <table class="facts">
+      <thead><tr><th>Result</th><th>What happens to your code</th><th>Example</th></tr></thead>
+      <tbody>
+        <tr><th class="auto" scope="row">Fixed in the patch</th><td>A setting with one safe answer is rewritten.</td><td><code>MinVersion: tls.VersionTLS10</code> becomes <code>tls.VersionTLS12</code></td></tr>
+        <tr><th class="agility" scope="row">Comment added</th><td>The algorithm is one word in a call. Move it to config first, then change it there.</td><td><code>algorithm: "RS256"</code></td></tr>
+        <tr><th class="guided" scope="row">Needs a plan</th><td>Keys or messages change shape. A comment names the target and the impact.</td><td><code>rsa.EncryptOAEP(…)</code> moves to ML-KEM</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="wrap more split" id="install">
+    <div>
+      <h2>Run it on your project</h2>
+      <p>It needs Python 3.11 or later and nothing else. The preview changes no files until you add <code>--apply</code>.</p>
+    </div>
+    <div>
+      <div class="cmd"><pre>pip install git+https://github.com/itzzdev09/crypto-codemod@v0.1.0</pre></div>
+      <div class="cmd"><pre>cryptomod scan src/
+cryptomod fix src/
+cryptomod fix src/ --tier auto --apply</pre></div>
+    </div>
+  </section>
+
+  <section class="wrap more split">
+    <div>
+      <h2>Stop new uses in CI</h2>
+      <p>Record what you have today in a baseline. The check then fails only when someone adds more.</p>
+    </div>
+    <div>
+      <div class="cmd"><pre>cryptomod scan src/ --write-baseline cryptomod.baseline.json</pre></div>
+      <div class="cmd"><pre>- uses: itzzdev09/crypto-codemod@v0.1.0
+  with:
+    paths: "src"
+    fail-on-vulnerable: "true"
+    baseline: "cryptomod.baseline.json"</pre></div>
+    </div>
+  </section>
+
+  <section class="wrap more">
+    <h2>What it can miss</h2>
+    <ul class="limits">
+      <li>Python is fully parsed. The other languages are matched by pattern, so an algorithm name held in a variable is missed.</li>
+      <li>It reads source code, not certificates, key files or server config.</li>
+      <li>Raising a TLS floor cuts off anything that only speaks TLS 1.0 or 1.1. Run your tests before merging.</li>
+    </ul>
+  </section>
+</main>
+<footer class="wrap"><span>cryptomod 0.1.0, Apache-2.0</span><a href="https://github.com/itzzdev09/crypto-codemod">Source on GitHub</a><a href="https://itzzdev09.github.io/model-lockfile/">Also by the author: modellock</a></footer>
+</body>
+</html>

@@ -3,7 +3,7 @@
 Each quantum-vulnerable usage becomes a ``cryptographic-asset`` component with
 ``cryptoProperties`` (algorithm, primitive, NIST quantum-security level 0 for
 classical asymmetric) plus a property recording the suggested PQC target and
-migration tier. ``diff`` summarises what a migration would change, for a PR.
+migration tier.
 """
 from __future__ import annotations
 
@@ -12,13 +12,14 @@ import json
 import uuid
 from collections import Counter
 
+from . import __version__
 from .scan import CryptoFinding
 
 _PRIMITIVE = {"key-exchange": "key-agree", "encryption": "pke",
-              "signature": "signature", "transport": "other"}
+              "signature": "signature", "keygen": "unknown"}
 
 
-def to_cbom(findings: list[CryptoFinding], tool_version: str = "0.0.1") -> dict:
+def to_cbom(findings: list[CryptoFinding]) -> dict:
     components = []
     for i, f in enumerate(findings):
         if not f.quantum_vulnerable:
@@ -30,16 +31,17 @@ def to_cbom(findings: list[CryptoFinding], tool_version: str = "0.0.1") -> dict:
             "cryptoProperties": {
                 "assetType": "algorithm",
                 "algorithmProperties": {
-                    "primitive": _PRIMITIVE.get(f.use, "other"),
+                    "primitive": _PRIMITIVE.get(f.use, "unknown"),
                     "nistQuantumSecurityLevel": 0,
                 },
-                "oid": "",
             },
-            "evidence": {"occurrences": [{"location": f"{f.file}:{f.line}"}]},
+            "evidence": {"occurrences": [{"location": f.file, "line": f.line}]},
             "properties": [
                 {"name": "cryptomod:pqc-target", "value": f.target},
                 {"name": "cryptomod:tier", "value": f.tier},
                 {"name": "cryptomod:language", "value": f.lang},
+                {"name": "cryptomod:harvest-now-decrypt-later",
+                 "value": str(f.harvestable).lower()},
             ],
         })
     return {
@@ -51,7 +53,7 @@ def to_cbom(findings: list[CryptoFinding], tool_version: str = "0.0.1") -> dict:
             "timestamp": _dt.datetime.now(_dt.timezone.utc)
             .replace(microsecond=0).isoformat().replace("+00:00", "Z"),
             "tools": {"components": [
-                {"type": "application", "name": "cryptomod", "version": tool_version}
+                {"type": "application", "name": "cryptomod", "version": __version__}
             ]},
         },
         "components": components,
@@ -68,5 +70,6 @@ def summary(findings: list[CryptoFinding]) -> dict[str, int]:
     by_algo = Counter(f.algo for f in vuln)
     by_tier = Counter(f.tier for f in findings)
     return {"total": len(findings), "quantum_vulnerable": len(vuln),
+            "harvest_now_decrypt_later": sum(f.harvestable for f in vuln),
             **{f"algo:{k}": v for k, v in by_algo.items()},
             **{f"tier:{k}": v for k, v in by_tier.items()}}

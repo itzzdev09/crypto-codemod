@@ -14,7 +14,7 @@ def test_clean_repo_scores_100_A():
 def test_weights_and_formula():
     code = ("k, _ := rsa.GenerateKey(r, 2048)\n"    # guided  3
             "c := elliptic.P256()\n"                  # agility 2
-            "v := tls.VersionTLS10\n")               # auto    1
+            "c.MinVersion = tls.VersionTLS10\n")          # auto    1
     s = score.score(scan.scan_source(code, "go", "x.go"))
     assert s.weighted == 6
     assert s.score == round(100 / 1.6) == 62 and s.grade == "C"
@@ -27,7 +27,7 @@ def test_grade_boundaries():
 
 def test_examples_score_is_low():
     s = score.score(scan.scan_path(EXAMPLES))
-    assert s.files == 3 and s.grade in ("D", "F")
+    assert s.files == 4 and s.grade in ("D", "F")
 
 
 def test_cli_min_gate(capsys):

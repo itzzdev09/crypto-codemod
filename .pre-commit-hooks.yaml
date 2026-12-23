@@ -1,0 +1,5 @@
+- id: cryptomod-scan
+  name: cryptomod (quantum-vulnerable crypto)
+  entry: cryptomod scan
+  language: python
+  types_or: [python, go, java, kotlin, javascript, jsx, ts, tsx, c, c++, c#, rust]

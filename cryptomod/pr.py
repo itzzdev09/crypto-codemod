@@ -24,8 +24,8 @@ def build_pr_body(findings: list[CryptoFinding], results: list[FileResult]) -> s
         "",
         "| Tier | Count | What this PR does |",
         "|---|---|---|",
-        f"| auto | {s.get('tier:auto', 0)} | rewritten (legacy TLS raised) |",
-        f"| agility | {s.get('tier:agility', 0)} | annotated: move algorithm behind config |",
+        f"| auto | {s.get('tier:auto', 0)} | rewritten (TLS floor raised, hybrid key exchange enabled) |",
+        f"| agility | {s.get('tier:agility', 0)} | annotated: move algorithm behind config, or review |",
         f"| guided | {s.get('tier:guided', 0)} | annotated: needs a protocol-level migration |",
         "",
     ]
@@ -41,7 +41,7 @@ def build_pr_body(findings: list[CryptoFinding], results: list[FileResult]) -> s
         "### Gate",
         "",
         "Merge only if the project's test suite passes. Annotations change no "
-        "behaviour; the auto-tier TLS edits raise the minimum version and may "
+        "behaviour; the auto-tier edits raise the minimum TLS version and may "
         "break peers that only speak TLS 1.0/1.1 — the tests are the check.",
         "",
         "Key-establishment targets ML-KEM (hybrid X25519MLKEM768); signature "

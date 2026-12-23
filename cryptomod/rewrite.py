@@ -1,38 +1,26 @@
 """The three-tier rewrite engine.
 
-  auto     real, behaviour-preserving source edits — raise a legacy TLS floor
-           to a modern version / negotiate-best. Safe to apply unattended.
-  agility  insert a reviewable ``TODO(pqc)`` annotation suggesting the
-           algorithm be moved behind config before any swap. No behaviour change.
-  guided   insert a ``TODO(pqc)`` annotation for a protocol-touching change
-           (RSA/ECC/DH key material). Never rewrites the call — a blind swap to
-           ML-KEM would break key sizes, wire formats and the peer.
+  auto     real source edits with a known-safe form: raise a TLS floor, or add
+           the hybrid X25519MLKEM768 group to an explicit Go curve list
+  agility  insert a ``TODO(pqc)`` comment: put the choice behind config first
+  guided   insert a ``TODO(pqc)`` comment for a change that touches key
+           material. The call is never rewritten — a blind swap to ML-KEM would
+           break key sizes, wire formats and the peer.
 
-Everything is span/line based (stdlib only); annotations are idempotent, so
-re-running never stacks duplicate comments. Output is a unified diff; the
-caller decides whether to apply it (with the project's tests as the gate).
+Edits are byte spans recorded by the scanner, so nothing else in the file
+moves: line endings and encoding are preserved. Comments are idempotent and
+are never placed inside a multi-line string or after a line continuation.
 """
 from __future__ import annotations
 
 import difflib
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePath
 
-from .scan import CryptoFinding
+from .scan import HYBRID, CryptoFinding, _lex, read_source
 
-_COMMENT = {"go": "//", "java": "//", "python": "#"}
-
-# auto-tier, behaviour-preserving TLS fixes, per language
-_AUTO_TLS: dict[str, list[tuple[str, str]]] = {
-    "python": [(r"PROTOCOL_TLSv1_1", "PROTOCOL_TLS_CLIENT"),
-               (r"PROTOCOL_TLSv1(?![_\d])", "PROTOCOL_TLS_CLIENT")],
-    "go": [(r"VersionTLS11", "VersionTLS12"),
-           (r"VersionTLS10", "VersionTLS12")],
-    "java": [(r'"TLSv1\.1"', '"TLSv1.3"'),
-             (r'"TLSv1"', '"TLSv1.3"')],
-}
-
-_HYBRID = "hybrid X25519MLKEM768"
+TIERS = ("auto", "agility", "guided")
 
 
 @dataclass
@@ -49,20 +37,18 @@ class FileResult:
     original: str
     updated: str
     changes: list[Change] = field(default_factory=list)
+    encoding: str = "utf-8"
 
     @property
     def changed(self) -> bool:
         return self.original != self.updated
 
     def diff(self) -> str:
-        from pathlib import PurePath
         p = PurePath(self.path).as_posix()  # git apply needs forward slashes
+        split = re.compile(r"[^\n]*\n|[^\n]+$").findall  # only \n ends a diff line
         out: list[str] = []
-        for line in difflib.unified_diff(
-            self.original.splitlines(keepends=True),
-            self.updated.splitlines(keepends=True),
-            fromfile=f"a/{p}", tofile=f"b/{p}",
-        ):
+        for line in difflib.unified_diff(split(self.original), split(self.updated),
+                                         fromfile=f"a/{p}", tofile=f"b/{p}"):
             if line.endswith("\n"):
                 out.append(line)
             else:  # difflib omits git's marker for a missing final newline
@@ -70,80 +56,81 @@ class FileResult:
         return "".join(out)
 
 
-def _auto_fix(line: str, lang: str) -> str | None:
-    new = line
-    for rx, repl in _AUTO_TLS.get(lang, []):
-        new = re.sub(rx, repl, new)
-    return new if new != line else None
-
-
-def _annotation(line: str, f: CryptoFinding) -> str:
-    indent = line[: len(line) - len(line.lstrip())]
-    c = _COMMENT.get(f.lang, "#")
-    extra = f" ({_HYBRID})" if f.use in ("key-exchange", "encryption") else ""
-    if f.tier == "agility":
-        action = f"move algorithm choice behind config, then migrate to {f.target}{extra}"
-    else:
-        action = f"migrate to {f.target}{extra}; changes key sizes / wire format"
+def _annotation(f: CryptoFinding) -> str:
     # ASCII only: this text lands in other people's source files, and some
     # toolchains (e.g. javac on a non-UTF-8 platform encoding) reject non-ASCII.
-    return (f"{indent}{c} TODO(pqc): {f.algo} {f.use} is quantum-vulnerable - "
-            f"{action}. cryptomod:{f.tier}")
+    if f.algo == "TLS":
+        body = "legacy TLS version - raise to TLS 1.2 or later if this is a floor"
+    else:
+        use = "key generation" if f.use == "keygen" else f.use
+        target = f.target
+        if f.harvestable and HYBRID not in target:
+            target += f" (hybrid {HYBRID})"
+        if f.note:
+            action = f.note
+        elif f.tier == "agility":
+            action = f"move algorithm choice behind config, then migrate to {target}"
+        else:
+            action = f"migrate to {target}; changes key sizes / wire format"
+        body = f"{f.algo} {use} is quantum-vulnerable - {action}"
+    text = f"TODO(pqc): {body}. cryptomod:{f.tier}"
+    if f.lang == "python":
+        return f"# {text}"
+    return f"/* {text} */" if f.lang == "c" else f"// {text}"
 
 
 def transform_source(
     text: str, lang: str, findings: list[CryptoFinding], tiers: set[str] | None = None,
 ) -> tuple[str, list[Change]]:
-    tiers = tiers or {"auto", "agility", "guided"}
-    lines = text.split("\n")
-    autofix: dict[int, str] = {}
-    annos: dict[int, tuple[str, CryptoFinding]] = {}
+    tiers = tiers or set(TIERS)
+    edits: list[tuple[int, int, str]] = []
+    changes: list[Change] = []
+    _, strings = _lex(text, lang)
+    noted: set[int] = set()
 
     for f in findings:
         if f.tier not in tiers:
             continue
-        idx = f.line - 1
-        if idx < 0 or idx >= len(lines):
-            continue
         if f.tier == "auto":
-            nl = _auto_fix(lines[idx], lang)
-            if nl is not None:
-                autofix[idx] = nl
-        else:
-            annos[idx] = (_annotation(lines[idx], f), f)
+            if f.edit:
+                edits.append(f.edit)
+                changes.append(Change(f.line, "auto", "rewrite",
+                                      "TLS version raised" if f.algo == "TLS"
+                                      else f"hybrid {HYBRID} key exchange enabled"))
+            continue
 
-    changes: list[Change] = []
-    out: list[str] = []
-    for i, line in enumerate(lines):
-        if i in annos:
-            comment, f = annos[i]
-            already = i > 0 and "cryptomod:" in lines[i - 1]
-            if not already:
-                out.append(comment)
-                changes.append(Change(f.line, f.tier, "annotate",
-                                      f"{f.algo} {f.use} -> {f.target}"))
-        if i in autofix:
-            out.append(autofix[i])
-            changes.append(Change(i + 1, "auto", "rewrite", "TLS version raised"))
-        else:
-            out.append(line)
-    return "\n".join(out), changes
+        at = text.rfind("\n", 0, f.start) + 1
+        while True:  # climb out of multi-line strings and line continuations
+            inside = next((s for s, e in strings if s < at < e), None)
+            if inside is not None:
+                at = text.rfind("\n", 0, inside) + 1
+            elif at and text[:at].rstrip("\r\n").endswith("\\"):
+                at = text.rfind("\n", 0, at - 1) + 1
+            else:
+                break
+        above = text[text.rfind("\n", 0, max(at - 1, 0)) + 1:at]
+        if at in noted or (at and "cryptomod:" in above):
+            continue
+        noted.add(at)
+        indent = re.compile(r"\ufeff?[ \t]*").match(text, at).group()
+        eol = "\r\n" if "\r\n" in text[at:at + 5000] or "\r\n" in above else "\n"
+        pos = at + indent.count("\ufeff")
+        edits.append((pos, pos, f"{indent.lstrip(chr(0xFEFF))}{_annotation(f)}{eol}"))
+        changes.append(Change(f.line, f.tier, "annotate", f"{f.algo} {f.use} -> {f.target}"))
+
+    for start, end, new in sorted(edits, reverse=True):
+        text = text[:start] + new + text[end:]
+    return text, changes
 
 
 def transform_file(
     path: str, lang: str, findings: list[CryptoFinding], tiers: set[str] | None = None,
 ) -> FileResult:
-    # newline="" keeps the file's own line endings; we normalise to \n for the
-    # transform and restore CRLF afterwards so --apply never churns endings.
-    with open(path, encoding="utf-8", errors="replace", newline="") as fh:
-        raw = fh.read()
-    eol = "\r\n" if "\r\n" in raw else "\n"
-    updated, changes = transform_source(raw.replace("\r\n", "\n"), lang, findings, tiers)
-    if eol != "\n":
-        updated = updated.replace("\n", eol)
-    return FileResult(path=path, original=raw, updated=updated, changes=changes)
+    raw, encoding = read_source(path)
+    updated, changes = transform_source(raw, lang, findings, tiers)
+    return FileResult(path, raw, updated, changes, encoding)
 
 
 def write_result(result: FileResult) -> None:
-    with open(result.path, "w", encoding="utf-8", newline="") as fh:
-        fh.write(result.updated)
+    with open(result.path, "wb") as fh:
+        fh.write(result.updated.encode(result.encoding))

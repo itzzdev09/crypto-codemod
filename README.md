@@ -1,118 +1,123 @@
 # cryptomod
 
-A **crypto-agility codemod** — not just a scanner. It finds where classical
-crypto (RSA/ECC/DH) is used, and where it *can*, rewrites the code and opens a
-pull request toward hybrid post-quantum (ML-KEM).
+Finds the cryptography a quantum computer will break — RSA, elliptic curves,
+Diffie-Hellman — and **fixes the part that is safe to fix automatically**.
+Standard library only, no dependencies.
 
-## The problem
+**[Try it in your browser](https://itzzdev09.github.io/crypto-codemod/)** — the real package, running locally in the page.
 
-The hard part of the quantum migration isn't picking an algorithm — it's that
-most codebases can't change crypto quickly or at all. Scanners that *list*
-usage exist (pqc-check, post-quantum-ready, IBM CBOMkit); a tool that *fixes*
-it does not. NIST IR 8547 proposes deprecating RSA/ECC key sizes after 2030 and
-disallowing them after 2035, so the inventory-only tools leave the actual work
-undone.
+![cryptomod showing findings beside the source](docs/preview.png)
 
-## Why a blind swap is wrong (and the design that follows)
+## Why
 
-RSA/ECDH cannot be dropped in for ML-KEM at the call site: the API shape is
-different (encapsulate/decapsulate vs encrypt/sign), keys and ciphertexts are
-far larger, and stored data, wire formats and the *peer* all change. So
-`cryptomod` works in three tiers, from safe-to-automate to human-in-the-loop:
+NIST's draft transition plan (IR 8547) deprecates RSA and ECC at common key
+sizes after 2030 and disallows them after 2035. Traffic recorded today can be
+decrypted later, so key exchange and encryption come first. Most tools stop at a
+list. `cryptomod` also writes the patch.
 
-1. **Auto-fix** — enable hybrid `X25519MLKEM768` in TLS config where the
-   runtime already supports it (Go 1.24+, OpenSSL 3.5), plus key-size bumps.
-   Behavior-preserving; land automatically.
-2. **Agility refactor** — move the algorithm choice behind config / a provider
-   interface so a future swap is a one-line change. No behavior change; the
-   project's own tests prove it.
-3. **Guided PR** — for anything touching the protocol, open a PR with migration
-   notes and `TODO`s, gated on the project's tests passing. Never silently
-   rewrite a wire format.
+It never swaps an RSA or ECDH call for ML-KEM, though. The API, key sizes,
+stored data and the other end of the connection all change, so a blind swap
+breaks things. Work is split into three tiers instead:
 
-## Architecture
-
-```
-cryptomod/
-  scan.py       # [built] multi-language crypto-usage finder (RSA/ECC/DH, legacy TLS)
-  cbom.py       # [built] CycloneDX 1.6 CBOM emit + summary for PR bodies
-  rewrite.py    # [built] three-tier engine: auto rewrites, agility/guided annotations, git-applyable diff
-  pr.py         # [built] PR body: applied vs needs-review, CBOM summary, test gate
-  score.py      # [built] crypto-agility score (0-100) and grade
-  cli.py        # [built] cryptomod scan | cbom | summary | score | fix
-```
-
-## Usage (find tier)
-
-```bash
-pip install -e .                 # no deps
-
-cryptomod scan src/              # list usage; exit 1 if quantum-vulnerable (CI gate)
-cryptomod scan src/ --tier auto  # only the safe-to-automate hits
-cryptomod cbom src/ -o cbom.json # CycloneDX CBOM
-cryptomod summary src/           # counts by algorithm and tier
-cryptomod score src/ --min 50    # agility score; exit 1 below the floor
-```
-
-The score weights each finding by the effort its tier implies (guided 3,
-agility 2, auto 1) and computes `round(100 / (1 + weighted / 10))`: a clean
-repo scores 100 and ten weighted points halve it. Grades: A ≥ 90, B ≥ 75,
-C ≥ 50, D ≥ 25, else F.
-
-Each hit is classified by algorithm, use (key-exchange / signature /
-encryption / transport), PQC target (**ML-KEM** for key establishment,
-**ML-DSA** for signatures — so a blind "everything → ML-KEM" rewrite is never
-suggested) and migration tier.
-
-## Usage (fix tier)
-
-```bash
-cryptomod fix src/                         # unified diff to stdout (git-applyable)
-cryptomod fix src/ -o pqc.patch            # write the patch to a file
-cryptomod fix src/ --tier auto --apply     # only the safe TLS rewrites, in place
-cryptomod fix src/ --apply --pr-body pr.md # everything + a PR description
-```
-
-What each tier does to your code:
-
-| Tier | Edit | Behaviour change |
+| Tier | What `fix` does | Behaviour change |
 |---|---|---|
-| auto | rewrites legacy TLS: Go `VersionTLS10/11` → `VersionTLS12`, Python `PROTOCOL_TLSv1(_1)` → `PROTOCOL_TLS_CLIENT`, Java `"TLSv1(.1)"` → `"TLSv1.3"` | raises the TLS floor; peers stuck on 1.0/1.1 break — the tests are the gate |
-| agility | inserts `TODO(pqc)`: move algorithm choice behind config first | none |
-| guided | inserts `TODO(pqc)`: migrate to ML-KEM (hybrid X25519MLKEM768) or ML-DSA; notes key-size / wire-format impact | none |
+| **auto** | raises a TLS floor below 1.2; adds `X25519MLKEM768` to an explicit Go `CurvePreferences` list (Go 1.24+) | the peer must speak TLS 1.2 |
+| **agility** | adds a `TODO(pqc)` comment: move the choice behind config, or review a version string | none |
+| **guided** | adds a `TODO(pqc)` comment naming the target algorithm and what it affects | none |
 
-The engine never swaps an RSA/ECC/DH call automatically. Annotations are
-ASCII-only and idempotent (re-running adds nothing), file line endings are
-preserved, and the patch output applies cleanly with `git apply`.
+## Install
 
-## GitHub Action
+```bash
+pip install git+https://github.com/itzzdev09/crypto-codemod@v0.1.0
+```
 
-[`action.yml`](action.yml) emits the CBOM, writes the score and findings to
-the job summary, and gates on `fail-on-vulnerable` and/or `min-score`:
+Python 3.11+.
+
+## Use it
+
+```bash
+cryptomod scan src/                         # list usage; exit 1 if vulnerable
+cryptomod fix src/                          # preview every change as a diff
+cryptomod fix src/ --tier auto --apply      # apply only the safe rewrites
+cryptomod fix src/ --apply --pr-body pr.md  # everything, plus a PR description
+cryptomod cbom src/ -o cbom.json            # CycloneDX 1.6 CBOM
+cryptomod score src/ --min 50               # agility score, as a CI floor
+```
+
+Adopting it on an existing codebase: record what is there and fail only on new
+usage.
+
+```bash
+cryptomod scan src/ --write-baseline cryptomod.baseline.json
+cryptomod scan src/ --baseline cryptomod.baseline.json
+```
+
+Exit codes: `0` clean, `1` findings or below the floor, `2` could not run.
+`scan` also takes `--format json` and `--format sarif`. Silence a line with a
+`cryptomod:ignore` comment on it or above it.
+
+## What it recognises
+
+Python, Go, Java/Kotlin, JavaScript/TypeScript, C/C++ (OpenSSL), C# and Rust:
+the standard libraries plus common packages such as `cryptography`,
+PyCryptodome, PyNaCl, JWT libraries, WebCrypto, RustCrypto and ring.
+
+Python is parsed, so import aliases and multi-line calls resolve. Other
+languages are matched with comments removed and calls allowed to span lines.
+Vendored folders (`node_modules`, `vendor`, `target`, …) are skipped.
+
+Signatures map to **ML-DSA**, key exchange and encryption to **ML-KEM**. A bare
+`rsa.GenerateKey` could be either; it is resolved from how the same file uses the
+key, and reported as `ML-KEM/ML-DSA` when the file does not say.
+
+### Where auto stays out
+
+A TLS version is only rewritten where it is clearly a minimum. The same constant
+in a deny list, a comparison or a name table gets a comment, because changing it
+there would be wrong. In Python, `SSLContext(PROTOCOL_TLSv1)` becomes
+`PROTOCOL_TLS_SERVER` or `PROTOCOL_TLS_CLIENT` depending on the file; the client
+form also turns on certificate checks. In Java, `SSLContext.getInstance` moves to
+`"TLSv1.3"`, which needs Java 11 or 8u261. Your tests are the gate.
+
+## Score
+
+Each finding is weighted by effort (guided 3, agility 2, auto 1) and the score is
+`round(100 / (1 + weighted / 10))`. A clean repo scores 100; ten weighted points
+halve it. A ≥ 90, B ≥ 75, C ≥ 50, D ≥ 25, else F.
+
+## CI
 
 ```yaml
-- uses: itzzdev09/crypto-codemod@main
+- uses: itzzdev09/crypto-codemod@v0.1.0
   with:
     paths: "src"
-    min-score: "50"
-- uses: actions/upload-artifact@v4
-  with: { name: cbom, path: cryptomod.cbom.json }
+    fail-on-vulnerable: "true"
+    baseline: "cryptomod.baseline.json"
 ```
 
-Sample: [`.github/workflows/cryptomod.yml`](.github/workflows/cryptomod.yml).
-The test suite runs on Python 3.11–3.13 via [`tests.yml`](.github/workflows/tests.yml).
+pre-commit:
+
+```yaml
+- repo: https://github.com/itzzdev09/crypto-codemod
+  rev: v0.1.0
+  hooks: [{ id: cryptomod-scan }]
+```
+
+To have it open a pull request, copy
+[`examples/migration-pr.yml`](examples/migration-pr.yml).
 
 ## Limits
 
-- Detection is line/regex based: calls split across lines, aliased imports and
-  algorithm names held in variables are missed. Comments are stripped, strings
-  are not parsed.
-- Go, Java/Kotlin and Python only.
-- The agility tier annotates; it does not refactor. Moving algorithm choice
-  behind config automatically needs language-native tooling (go/analysis,
-  OpenRewrite, libcst) and is out of scope for this stdlib-only tool.
-- No algorithm call is ever swapped for ML-KEM / ML-DSA automatically — by design.
+- Outside Python there is no type or data-flow analysis: algorithm names held in
+  variables are missed, and unusual wrappers will be too.
+- It reads source, not certificates, key files, server config or binaries.
+- The agility tier writes a comment; it does not refactor for you.
 
-## License
+## Development
+
+```bash
+pip install -e ".[dev]"
+python -m pytest -q
+```
 
 Apache-2.0.

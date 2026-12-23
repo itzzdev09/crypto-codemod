@@ -24,7 +24,7 @@ def test_auto_go_tls():
 
 
 def test_auto_java_tls():
-    out, _ = _fix('String p = "TLSv1.1";\n', "java")
+    out, _ = _fix('SSLContext.getInstance("TLSv1.1");\n', "java")
     assert '"TLSv1.3"' in out and '"TLSv1.1"' not in out
 
 
@@ -33,15 +33,15 @@ def test_guided_annotation_python_keeps_code_and_indent():
     code = "def f():\n    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n"
     out, ch = _fix(code, "python")
     lines = out.split("\n")
-    assert lines[1].startswith("    # TODO(pqc): RSA encryption")
+    assert lines[1].startswith("    # TODO(pqc): RSA key generation")
     assert lines[1].endswith("cryptomod:guided")
-    assert "ML-KEM" in lines[1] and "X25519MLKEM768" in lines[1]
+    assert "ML-KEM/ML-DSA" in lines[1]   # the file does not say which it is
     assert lines[2] == "    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)"
     assert [c.kind for c in ch] == ["annotate"]
 
 
 def test_signature_targets_ml_dsa_not_kem():
-    out, _ = _fix("k = ec.generate_private_key(ec.SECP256R1())\n", "python")
+    out, _ = _fix("k = ec.generate_private_key(c)\nk.sign(m, ec.ECDSA(h))\n", "python")
     assert "ML-DSA" in out and "X25519MLKEM768" not in out
 
 
@@ -60,11 +60,11 @@ def test_annotations_are_ascii():
 
 def test_diff_marks_missing_final_newline(tmp_path):
     p = tmp_path / "x.go"
-    p.write_bytes(b"c := tls.VersionTLS10")  # no trailing newline
+    p.write_bytes(b"c.MinVersion = tls.VersionTLS10")  # no trailing newline
     r = rewrite.transform_file(str(p), "go", scan.scan_path(p))
     d = r.diff()
     assert "\\ No newline at end of file" in d
-    assert "-c := tls.VersionTLS10\n" in d and "+c := tls.VersionTLS12\n" in d
+    assert "-c.MinVersion = tls.VersionTLS10\n" in d and "+c.MinVersion = tls.VersionTLS12\n" in d
 
 
 def test_patch_output_has_no_crlf(tmp_path):
@@ -107,7 +107,7 @@ def test_tier_filter_auto_only():
 # -- file io -------------------------------------------------------------
 def test_crlf_preserved(tmp_path):
     p = tmp_path / "x.go"
-    p.write_bytes(b"package main\r\nc := tls.VersionTLS11\r\n")
+    p.write_bytes(b"package main\r\nc.MinVersion = tls.VersionTLS11\r\n")
     fs = scan.scan_path(p)
     r = rewrite.transform_file(str(p), "go", fs)
     rewrite.write_result(r)
@@ -125,7 +125,7 @@ def test_cli_fix_apply_end_to_end(tmp_path, capsys):
     after = scan.scan_path(work)
     assert not [f for f in after if f.tier == "auto"]        # legacy TLS gone
     assert [f for f in after if f.quantum_vulnerable]         # calls untouched
-    for f in work.iterdir():
+    for f in work.glob("*.[!m]*"):   # everything but go.mod
         assert "TODO(pqc)" in f.read_text(encoding="utf-8")
 
     body = pr.read_text(encoding="utf-8")

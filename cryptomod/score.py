@@ -4,12 +4,11 @@ Each finding is weighted by how much human effort its tier implies:
 
   guided  3   protocol-touching (key material, wire format)
   agility 2   algorithm must first be moved behind config
-  auto    1   legacy TLS, rewritten automatically
+  auto    1   rewritten automatically
 
     score = round(100 / (1 + weighted / 10))
 
-so a clean repo scores 100, ten weighted points halve it, and the score never
-reaches 0. Grades: A >= 90, B >= 75, C >= 50, D >= 25, else F. The formula is
+so a clean repo scores 100 and ten weighted points halve it. Grades: A >= 90, B >= 75, C >= 50, D >= 25, else F. The formula is
 deliberately simple and published so teams can reason about it.
 """
 from __future__ import annotations
